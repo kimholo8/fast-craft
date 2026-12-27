@@ -87,10 +87,11 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         String query = String.join(" ", args).trim();
         Material exact = names.get(normalize(query));
         if (exact == null) exact = Material.matchMaterial(query.replace(' ', '_'));
+        final Material target = exact;
         List<Recipe> matches = recipes.stream()
-                .filter(r -> exact == null
+                .filter(r -> target == null
                         ? normalize(itemName(r.getResult().getType())).contains(normalize(query))
-                        : r.getResult().getType() == exact)
+                        : r.getResult().getType() == target)
                 .toList();
         if (matches.isEmpty()) {
             player.sendMessage(ChatColor.RED + "해당 아이템의 제작법을 찾을 수 없습니다: " + query);
