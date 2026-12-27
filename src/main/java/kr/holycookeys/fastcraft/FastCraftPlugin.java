@@ -1,0 +1,306 @@
+package kr.holycookeys.fastcraft;
+
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Material;
+import org.bukkit.command.*;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.*;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.stream.Collectors;
+
+public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCompleter {
+    private static final int PAGE_SIZE = 45;
+    private final Map<String, Material> names = new HashMap<>();
+    private final Map<Material, String> koreanNames = new EnumMap<>(Material.class);
+    private final List<Recipe> recipes = new ArrayList<>();
+
+    @Override public void onEnable() {
+        loadNames();
+        refreshRecipes();
+        Bukkit.getPluginManager().registerEvents(this, this);
+        PluginCommand command = Objects.requireNonNull(getCommand("제작"), "plugin.yml에 제작 명령어가 없습니다.");
+        command.setExecutor(this::execute);
+        command.setTabCompleter(this);
+        getLogger().info("FastCraft 1.1.1 활성화: 제작법 " + recipes.size() + "개");
+    }
+
+    private void loadNames() {
+        try (var in = getResource("ko_items.tsv")) {
+            if (in == null) return;
+            try (var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String[] p = line.split("\\t", 2);
+                    if (p.length != 2) continue;
+                    Material m = Material.matchMaterial(p[0].trim());
+                    if (m != null && m.isItem() && !m.isAir()) {
+                        names.put(normalize(p[1]), m);
+                        names.put(normalize(p[0]), m);
+                        koreanNames.putIfAbsent(m, p[1].trim());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            getLogger().warning("한국어 아이템 이름을 읽지 못했습니다: " + e.getMessage());
+        }
+    }
+
+    private void refreshRecipes() {
+        recipes.clear();
+        Set<Material> seen = EnumSet.noneOf(Material.class);
+        Iterator<Recipe> it = Bukkit.recipeIterator();
+        while (it.hasNext()) {
+            Recipe r = it.next();
+            if (!(r instanceof ShapedRecipe) && !(r instanceof ShapelessRecipe)) continue;
+            ItemStack result = r.getResult();
+            if (result == null || result.getType().isAir() || !result.getType().isItem()) continue;
+            if (seen.add(result.getType())) recipes.add(r);
+        }
+        recipes.sort(Comparator.comparing(r -> itemName(r.getResult().getType()), String.CASE_INSENSITIVE_ORDER));
+    }
+
+    private boolean execute(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("이 명령어는 게임 안에서 플레이어만 사용할 수 있습니다.");
+            return true;
+        }
+        if (!player.hasPermission("fastcraft.use")) {
+            player.sendMessage(ChatColor.RED + "이 명령어를 사용할 권한이 없습니다.");
+            return true;
+        }
+        if (args.length == 0) {
+            openList(player, 0);
+            return true;
+        }
+
+        String query = String.join(" ", args).trim();
+        Material exact = names.get(normalize(query));
+        if (exact == null) exact = Material.matchMaterial(query.replace(' ', '_'));
+        List<Recipe> matches = recipes.stream()
+                .filter(r -> exact == null
+                        ? normalize(itemName(r.getResult().getType())).contains(normalize(query))
+                        : r.getResult().getType() == exact)
+                .toList();
+        if (matches.isEmpty()) {
+            player.sendMessage(ChatColor.RED + "해당 아이템의 제작법을 찾을 수 없습니다: " + query);
+            player.sendMessage(ChatColor.GRAY + "/제작 으로 제작 가능한 아이템 목록을 확인하세요.");
+            return true;
+        }
+        if (matches.size() > 1) {
+            player.sendMessage(ChatColor.YELLOW + "검색 결과가 여러 개입니다. 정확한 아이템 이름을 입력하세요.");
+            matches.stream().limit(10).forEach(r -> player.sendMessage(ChatColor.GRAY + " - " + itemName(r.getResult().getType())));
+            return true;
+        }
+        openDetails(player, matches.get(0), 0);
+        return true;
+    }
+
+    @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length != 1) return List.of();
+        String q = normalize(args[0]);
+        return recipes.stream().map(r -> itemName(r.getResult().getType()))
+                .filter(n -> normalize(n).contains(q)).distinct()
+                .sorted(String.CASE_INSENSITIVE_ORDER).limit(50).toList();
+    }
+
+    private void openList(Player player, int page) {
+        int max = Math.max(0, (recipes.size() - 1) / PAGE_SIZE);
+        page = Math.max(0, Math.min(page, max));
+        MenuHolder holder = new MenuHolder(MenuType.LIST, page, null);
+        Inventory inv = Bukkit.createInventory(holder, 54, ChatColor.DARK_GREEN + "제작 가능한 아이템");
+        holder.inventory = inv;
+        int start = page * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, recipes.size());
+        for (int i = start; i < end; i++) {
+            ItemStack icon = recipes.get(i).getResult().clone();
+            ItemMeta meta = icon.getItemMeta();
+            if (meta != null) {
+                meta.setDisplayName(ChatColor.GREEN + itemName(icon.getType()));
+                meta.setLore(List.of(ChatColor.GRAY + "클릭하여 필요한 재료 확인", ChatColor.DARK_GRAY + "아이템 " + (i + 1) + " / " + recipes.size()));
+                icon.setItemMeta(meta);
+            }
+            inv.setItem(i - start, icon);
+        }
+        inv.setItem(45, button(Material.ARROW, ChatColor.YELLOW + "이전 페이지", "이전 목록"));
+        inv.setItem(49, button(Material.BOOK, ChatColor.GOLD + "페이지 " + (page + 1) + " / " + (max + 1), "총 " + recipes.size() + "개 아이템"));
+        inv.setItem(53, button(Material.ARROW, ChatColor.YELLOW + "다음 페이지", "다음 목록"));
+        player.openInventory(inv);
+    }
+
+    private void openDetails(Player player, Recipe recipe, int page) {
+        MenuHolder holder = new MenuHolder(MenuType.DETAIL, page, recipe);
+        Inventory inv = Bukkit.createInventory(holder, 27, ChatColor.DARK_GREEN + "제작 재료 안내");
+        holder.inventory = inv;
+        ItemStack output = recipe.getResult().clone();
+        ItemMeta om = output.getItemMeta();
+        if (om != null) {
+            om.setDisplayName(ChatColor.GREEN + itemName(output.getType()));
+            om.setLore(List.of(ChatColor.GRAY + "완성 수량: " + output.getAmount() + "개",
+                    ChatColor.GRAY + "아래 재료가 인벤토리에 필요합니다."));
+            output.setItemMeta(om);
+        }
+        inv.setItem(4, output);
+
+        List<Requirement> reqs = requirements(recipe);
+        int[] slots = {10, 11, 12, 13, 14, 15, 16};
+        int idx = 0;
+        for (Requirement req : reqs) {
+            if (idx >= slots.length) break;
+            ItemStack icon = representative(req.choice);
+            if (icon == null) continue;
+            ItemMeta meta = icon.getItemMeta();
+            if (meta != null) {
+                meta.setDisplayName(ChatColor.AQUA + choiceName(req.choice));
+                meta.setLore(List.of(ChatColor.YELLOW + "필요 수량: " + req.amount + "개"));
+                icon.setItemMeta(meta);
+            }
+            inv.setItem(slots[idx++], icon);
+        }
+        inv.setItem(18, button(Material.ARROW, ChatColor.YELLOW + "목록으로", "제작 목록으로 돌아갑니다."));
+        inv.setItem(22, button(Material.CRAFTING_TABLE, ChatColor.GREEN + "제작하기", "인벤토리 재료로 1회 제작"));
+        inv.setItem(26, button(Material.BARRIER, ChatColor.RED + "닫기", "창 닫기"));
+        player.openInventory(inv);
+    }
+
+    private List<Requirement> requirements(Recipe recipe) {
+        List<Requirement> out = new ArrayList<>();
+        if (recipe instanceof ShapedRecipe shaped) {
+            Map<Character, Integer> counts = new LinkedHashMap<>();
+            for (String row : shaped.getShape()) for (char c : row.toCharArray())
+                if (c != ' ') counts.merge(c, 1, Integer::sum);
+            for (var e : counts.entrySet()) {
+                RecipeChoice choice = shaped.getChoiceMap().get(e.getKey());
+                if (choice != null) out.add(new Requirement(choice, e.getValue()));
+            }
+        } else if (recipe instanceof ShapelessRecipe shapeless) {
+            for (RecipeChoice choice : shapeless.getChoiceList()) if (choice != null) out.add(new Requirement(choice, 1));
+        }
+        return out;
+    }
+
+    private void craftOne(Player player, Recipe recipe, int page) {
+        List<Requirement> reqs = requirements(recipe);
+        ItemStack[] simulated = cloneItems(player.getInventory().getStorageContents());
+        if (!consume(simulated, reqs)) {
+            player.sendMessage(ChatColor.RED + "재료가 부족합니다. 상세 창에서 필요한 재료와 수량을 확인하세요.");
+            return;
+        }
+        ItemStack output = recipe.getResult().clone();
+        if (!insert(simulated, output.clone())) {
+            player.sendMessage(ChatColor.RED + "인벤토리 공간이 부족합니다. 빈 공간을 만든 뒤 다시 시도하세요.");
+            return;
+        }
+        player.getInventory().setStorageContents(simulated);
+        player.sendMessage(ChatColor.GREEN + itemName(output.getType()) + " " + output.getAmount() + "개를 제작했습니다.");
+        openDetails(player, recipe, page);
+    }
+
+    private boolean consume(ItemStack[] items, List<Requirement> reqs) {
+        for (Requirement req : reqs) {
+            int left = req.amount;
+            for (int i = 0; i < items.length && left > 0; i++) {
+                ItemStack stack = items[i];
+                if (stack == null || stack.getType().isAir() || !req.choice.test(stack)) continue;
+                int take = Math.min(left, stack.getAmount());
+                stack.setAmount(stack.getAmount() - take);
+                left -= take;
+                if (stack.getAmount() <= 0) items[i] = null;
+            }
+            if (left > 0) return false;
+        }
+        return true;
+    }
+
+    private boolean insert(ItemStack[] items, ItemStack item) {
+        int left = item.getAmount();
+        for (ItemStack stack : items) {
+            if (stack != null && stack.isSimilar(item) && stack.getAmount() < stack.getMaxStackSize()) {
+                int n = Math.min(left, stack.getMaxStackSize() - stack.getAmount());
+                stack.setAmount(stack.getAmount() + n);
+                left -= n;
+                if (left == 0) return true;
+            }
+        }
+        for (int i = 0; i < items.length && left > 0; i++) {
+            if (items[i] == null || items[i].getType().isAir()) {
+                int n = Math.min(left, item.getMaxStackSize());
+                items[i] = item.clone();
+                items[i].setAmount(n);
+                left -= n;
+            }
+        }
+        return left == 0;
+    }
+
+    private ItemStack[] cloneItems(ItemStack[] src) {
+        ItemStack[] copy = new ItemStack[src.length];
+        for (int i = 0; i < src.length; i++) copy[i] = src[i] == null ? null : src[i].clone();
+        return copy;
+    }
+
+    private ItemStack representative(RecipeChoice choice) {
+        try { return choice.getItemStack().clone(); }
+        catch (Exception ex) { return null; }
+    }
+    private String choiceName(RecipeChoice choice) {
+        ItemStack item = representative(choice);
+        return item == null ? "재료" : itemName(item.getType());
+    }
+    private String itemName(Material material) {
+        String n = koreanNames.get(material);
+        if (n != null) return n;
+        return Arrays.stream(material.name().toLowerCase(Locale.ROOT).split("_"))
+                .map(s -> s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1))
+                .collect(Collectors.joining(" "));
+    }
+    private String normalize(String s) {
+        return s.toLowerCase(Locale.ROOT).replace(" ", "").replace("_", "").replace("-", "");
+    }
+    private ItemStack button(Material type, String name, String lore) {
+        ItemStack item = new ItemStack(type);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) { meta.setDisplayName(name); meta.setLore(List.of(ChatColor.GRAY + lore)); item.setItemMeta(meta); }
+        return item;
+    }
+
+    @EventHandler public void onClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (!(event.getView().getTopInventory().getHolder() instanceof MenuHolder holder)) return;
+        event.setCancelled(true);
+        if (event.getClickedInventory() != event.getView().getTopInventory()) return;
+        int slot = event.getRawSlot();
+        if (holder.type == MenuType.LIST) {
+            if (slot >= 0 && slot < PAGE_SIZE) {
+                int index = holder.page * PAGE_SIZE + slot;
+                if (index < recipes.size()) openDetails(player, recipes.get(index), holder.page);
+            } else if (slot == 45 && holder.page > 0) openList(player, holder.page - 1);
+            else if (slot == 53 && (holder.page + 1) * PAGE_SIZE < recipes.size()) openList(player, holder.page + 1);
+        } else {
+            if (slot == 18) openList(player, holder.page);
+            else if (slot == 22 && holder.recipe != null) craftOne(player, holder.recipe, holder.page);
+            else if (slot == 26) player.closeInventory();
+        }
+    }
+
+    @EventHandler public void onDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof MenuHolder) event.setCancelled(true);
+    }
+
+    private enum MenuType { LIST, DETAIL }
+    private static final class MenuHolder implements InventoryHolder {
+        final MenuType type; final int page; final Recipe recipe; Inventory inventory;
+        MenuHolder(MenuType type, int page, Recipe recipe) { this.type = type; this.page = page; this.recipe = recipe; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+    private record Requirement(RecipeChoice choice, int amount) {}
+}
