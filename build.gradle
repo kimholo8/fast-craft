@@ -6,12 +6,22 @@ group = 'kr.holycookeys'
 version = '1.1.1'
 
 repositories {
-    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'papermc'
+                url = 'https://repo.papermc.io/repository/maven-public/'
+            }
+        }
+        filter {
+            includeGroup 'io.papermc.paper'
+        }
+    }
     mavenCentral()
 }
 
 dependencies {
-    compileOnly 'io.papermc.paper:paper-api:26.1.0-R0.1-SNAPSHOT'
+    compileOnly 'io.papermc.paper:paper-api:26.4.1.build.+'
 }
 
 java {
