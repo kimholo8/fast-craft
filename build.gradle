@@ -1,0 +1,28 @@
+plugins {
+    id 'java'
+}
+
+group = 'kr.holycookeys'
+version = '1.1.1'
+
+repositories {
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly 'io.papermc.paper:paper-api:26.1.0-R0.1-SNAPSHOT'
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+jar {
+    archiveBaseName = 'FastCraft'
+    archiveVersion = '1.1.1-26.4.1'
+}
