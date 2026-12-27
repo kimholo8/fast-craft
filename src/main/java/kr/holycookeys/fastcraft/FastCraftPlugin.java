@@ -9,6 +9,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.inventory.*;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -24,6 +25,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
     private final Map<String, Material> names = new HashMap<>();
     private final Map<Material, String> koreanNames = new EnumMap<>(Material.class);
     private final List<Recipe> recipes = new ArrayList<>();
+    private final Set<UUID> awaitingSearch = new HashSet<>();
 
     @Override public void onEnable() {
         loadNames();
@@ -115,25 +117,34 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
                 .sorted(String.CASE_INSENSITIVE_ORDER).limit(50).toList();
     }
 
-    private void openList(Player player, int page) {
-        int max = Math.max(0, (recipes.size() - 1) / PAGE_SIZE);
+    private void openList(Player player, int page) { openList(player, page, recipes); }
+
+    private void openList(Player player, int page, List<Recipe> shownRecipes) {
+        int max = Math.max(0, (shownRecipes.size() - 1) / PAGE_SIZE);
         page = Math.max(0, Math.min(page, max));
         MenuHolder holder = new MenuHolder(MenuType.LIST, page, null);
-        Inventory inv = Bukkit.createInventory(holder, 54, ChatColor.DARK_GREEN + "제작 가능한 아이템");
+        holder.recipes = shownRecipes;
+        Inventory inv = Bukkit.createInventory(holder, 54, ChatColor.DARK_GREEN + "제작 아이템 검색");
         holder.inventory = inv;
-        int start = page * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, recipes.size());
+        int start = page * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, shownRecipes.size());
         for (int i = start; i < end; i++) {
-            ItemStack icon = recipes.get(i).getResult().clone();
+            Recipe recipe = shownRecipes.get(i);
+            ItemStack icon = recipe.getResult().clone();
+            boolean craftable = canCraft(player, recipe);
             ItemMeta meta = icon.getItemMeta();
             if (meta != null) {
-                meta.setDisplayName(ChatColor.GREEN + itemName(icon.getType()));
-                meta.setLore(List.of(ChatColor.GRAY + "클릭하여 필요한 재료 확인", ChatColor.DARK_GRAY + "아이템 " + (i + 1) + " / " + recipes.size()));
+                meta.setDisplayName((craftable ? ChatColor.GREEN : ChatColor.DARK_GRAY) + itemName(icon.getType()));
+                meta.setLore(List.of(craftable ? ChatColor.GREEN + "제작 가능" : ChatColor.RED + "재료 부족 - 제작 불가",
+                        ChatColor.GRAY + "클릭하여 필요한 재료 확인",
+                        ChatColor.DARK_GRAY + "아이템 " + (i + 1) + " / " + shownRecipes.size()));
                 icon.setItemMeta(meta);
             }
+            if (!craftable) icon.setType(Material.GRAY_DYE);
             inv.setItem(i - start, icon);
         }
         inv.setItem(45, button(Material.ARROW, ChatColor.YELLOW + "이전 페이지", "이전 목록"));
-        inv.setItem(49, button(Material.BOOK, ChatColor.GOLD + "페이지 " + (page + 1) + " / " + (max + 1), "총 " + recipes.size() + "개 아이템"));
+        inv.setItem(48, button(Material.OAK_SIGN, ChatColor.AQUA + "아이템 검색", "클릭 후 채팅창에 이름 입력"));
+        inv.setItem(49, button(Material.BOOK, ChatColor.GOLD + "페이지 " + (page + 1) + " / " + (max + 1), "검색 결과 " + shownRecipes.size() + "개"));
         inv.setItem(50, button(Material.BARRIER, ChatColor.RED + "창 종료", "제작 창을 닫습니다."));
         inv.setItem(53, button(Material.ARROW, ChatColor.YELLOW + "다음 페이지", "다음 목록"));
         player.openInventory(inv);
@@ -188,6 +199,11 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
             for (RecipeChoice choice : shapeless.getChoiceList()) if (choice != null) out.add(new Requirement(choice, 1));
         }
         return out;
+    }
+
+    private boolean canCraft(Player player, Recipe recipe) {
+        ItemStack[] simulated = cloneItems(player.getInventory().getStorageContents());
+        return consume(simulated, requirements(recipe));
     }
 
     private void craftOne(Player player, Recipe recipe, int page) {
@@ -282,17 +298,53 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         if (event.getClickedInventory() != event.getView().getTopInventory()) return;
         int slot = event.getRawSlot();
         if (holder.type == MenuType.LIST) {
+            List<Recipe> shown = holder.recipes == null ? recipes : holder.recipes;
             if (slot >= 0 && slot < PAGE_SIZE) {
                 int index = holder.page * PAGE_SIZE + slot;
-                if (index < recipes.size()) openDetails(player, recipes.get(index), holder.page);
-            } else if (slot == 45 && holder.page > 0) openList(player, holder.page - 1);
-            else if (slot == 50) player.closeInventory();
-            else if (slot == 53 && (holder.page + 1) * PAGE_SIZE < recipes.size()) openList(player, holder.page + 1);
+                if (index < shown.size()) openDetails(player, shown.get(index), holder.page);
+            } else if (slot == 45 && holder.page > 0) openList(player, holder.page - 1, shown);
+            else if (slot == 48) {
+                awaitingSearch.add(player.getUniqueId());
+                player.closeInventory();
+                player.sendMessage(ChatColor.AQUA + "검색할 아이템 이름을 채팅에 입력하세요. '취소'를 입력하면 취소됩니다.");
+            } else if (slot == 50) player.closeInventory();
+            else if (slot == 53 && (holder.page + 1) * PAGE_SIZE < shown.size()) openList(player, holder.page + 1, shown);
         } else {
             if (slot == 18) openList(player, holder.page);
             else if (slot == 22 && holder.recipe != null) craftOne(player, holder.recipe, holder.page);
             else if (slot == 26) player.closeInventory();
         }
+    }
+
+    @EventHandler public void onSearchChat(AsyncPlayerChatEvent event) {
+        Player player = event.getPlayer();
+        if (!awaitingSearch.remove(player.getUniqueId())) return;
+        event.setCancelled(true);
+        String query = event.getMessage().trim();
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!player.isOnline()) return;
+            if (query.equalsIgnoreCase("취소")) {
+                player.sendMessage(ChatColor.YELLOW + "아이템 검색을 취소했습니다.");
+                openList(player, 0);
+                return;
+            }
+            if (query.equalsIgnoreCase("전체")) {
+                openList(player, 0);
+                return;
+            }
+            String normalized = normalize(query);
+            List<Recipe> found = recipes.stream()
+                    .filter(r -> normalize(itemName(r.getResult().getType())).contains(normalized)
+                            || normalize(r.getResult().getType().name()).contains(normalized))
+                    .toList();
+            if (found.isEmpty()) {
+                player.sendMessage(ChatColor.RED + "검색 결과가 없습니다: " + query);
+                openList(player, 0);
+            } else {
+                player.sendMessage(ChatColor.GREEN + "'" + query + "' 검색 결과: " + found.size() + "개");
+                openList(player, 0, found);
+            }
+        });
     }
 
     @EventHandler public void onDrag(InventoryDragEvent event) {
@@ -301,7 +353,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
 
     private enum MenuType { LIST, DETAIL }
     private static final class MenuHolder implements InventoryHolder {
-        final MenuType type; final int page; final Recipe recipe; Inventory inventory;
+        final MenuType type; final int page; final Recipe recipe; List<Recipe> recipes; Inventory inventory;
         MenuHolder(MenuType type, int page, Recipe recipe) { this.type = type; this.page = page; this.recipe = recipe; }
         @Override public Inventory getInventory() { return inventory; }
     }
