@@ -134,6 +134,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         }
         inv.setItem(45, button(Material.ARROW, ChatColor.YELLOW + "이전 페이지", "이전 목록"));
         inv.setItem(49, button(Material.BOOK, ChatColor.GOLD + "페이지 " + (page + 1) + " / " + (max + 1), "총 " + recipes.size() + "개 아이템"));
+        inv.setItem(50, button(Material.BARRIER, ChatColor.RED + "창 종료", "제작 창을 닫습니다."));
         inv.setItem(53, button(Material.ARROW, ChatColor.YELLOW + "다음 페이지", "다음 목록"));
         player.openInventory(inv);
     }
@@ -285,6 +286,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
                 int index = holder.page * PAGE_SIZE + slot;
                 if (index < recipes.size()) openDetails(player, recipes.get(index), holder.page);
             } else if (slot == 45 && holder.page > 0) openList(player, holder.page - 1);
+            else if (slot == 50) player.closeInventory();
             else if (slot == 53 && (holder.page + 1) * PAGE_SIZE < recipes.size()) openList(player, holder.page + 1);
         } else {
             if (slot == 18) openList(player, holder.page);
