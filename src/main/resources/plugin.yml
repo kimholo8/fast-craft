@@ -1,0 +1,14 @@
+name: FastCraft
+version: 1.1.1
+main: kr.holycookeys.fastcraft.FastCraftPlugin
+api-version: '26.1'
+description: 제작 가능한 아이템 목록과 재료 안내, 빠른 제작 기능
+commands:
+  제작:
+    description: 제작 목록 또는 아이템별 재료 안내를 엽니다.
+    usage: /제작 [아이템 이름]
+    aliases: [craft]
+permissions:
+  fastcraft.use:
+    description: FastCraft 제작 기능 사용
+    default: true
