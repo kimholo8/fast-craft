@@ -1,5 +1,7 @@
 package kr.holycookeys.fastcraft;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -105,7 +107,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
             matches.stream().limit(10).forEach(r -> player.sendMessage(ChatColor.GRAY + " - " + itemName(r.getResult().getType())));
             return true;
         }
-        openDetails(player, matches.get(0), 0);
+        openDetails(player, matches.get(0), 0, recipes);
         return true;
     }
 
@@ -133,10 +135,11 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
             boolean craftable = canCraft(player, recipe);
             ItemMeta meta = icon.getItemMeta();
             if (meta != null) {
-                meta.setDisplayName((craftable ? ChatColor.GREEN : ChatColor.DARK_GRAY) + itemName(icon.getType()));
-                meta.setLore(List.of(craftable ? ChatColor.GREEN + "제작 가능" : ChatColor.RED + "재료 부족 - 제작 불가",
-                        ChatColor.GRAY + "클릭하여 필요한 재료 확인",
-                        ChatColor.DARK_GRAY + "아이템 " + (i + 1) + " / " + shownRecipes.size()));
+                meta.displayName(translatedName(icon.getType()).color(craftable ? NamedTextColor.GREEN : NamedTextColor.DARK_GRAY));
+                meta.lore(List.of(
+                        Component.text(craftable ? "제작 가능" : "재료 부족 - 제작 불가", craftable ? NamedTextColor.GREEN : NamedTextColor.RED),
+                        Component.text("클릭하여 조합법 확인", NamedTextColor.GRAY),
+                        Component.text("아이템 " + (i + 1) + " / " + shownRecipes.size(), NamedTextColor.DARK_GRAY)));
                 icon.setItemMeta(meta);
             }
             if (!craftable) icon.setType(Material.GRAY_DYE);
@@ -151,37 +154,66 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
     }
 
     private void openDetails(Player player, Recipe recipe, int page) {
-        MenuHolder holder = new MenuHolder(MenuType.DETAIL, page, recipe);
-        Inventory inv = Bukkit.createInventory(holder, 27, ChatColor.DARK_GREEN + "제작 재료 안내");
-        holder.inventory = inv;
-        ItemStack output = recipe.getResult().clone();
-        ItemMeta om = output.getItemMeta();
-        if (om != null) {
-            om.setDisplayName(ChatColor.GREEN + itemName(output.getType()));
-            om.setLore(List.of(ChatColor.GRAY + "완성 수량: " + output.getAmount() + "개",
-                    ChatColor.GRAY + "아래 재료가 인벤토리에 필요합니다."));
-            output.setItemMeta(om);
-        }
-        inv.setItem(4, output);
+        openDetails(player, recipe, page, recipes);
+    }
 
-        List<Requirement> reqs = requirements(recipe);
-        int[] slots = {10, 11, 12, 13, 14, 15, 16};
-        int idx = 0;
-        for (Requirement req : reqs) {
-            if (idx >= slots.length) break;
-            ItemStack icon = representative(req.choice);
-            if (icon == null) continue;
-            ItemMeta meta = icon.getItemMeta();
-            if (meta != null) {
-                meta.setDisplayName(ChatColor.AQUA + choiceName(req.choice));
-                meta.setLore(List.of(ChatColor.YELLOW + "필요 수량: " + req.amount + "개"));
-                icon.setItemMeta(meta);
-            }
-            inv.setItem(slots[idx++], icon);
+    private void openDetails(Player player, Recipe recipe, int page, List<Recipe> returnRecipes) {
+        MenuHolder holder = new MenuHolder(MenuType.DETAIL, page, recipe);
+        holder.recipes = returnRecipes;
+        Inventory inv = Bukkit.createInventory(holder, 54, ChatColor.DARK_GREEN + "조합법 / 재료 안내");
+        holder.inventory = inv;
+
+        ItemStack output = recipe.getResult().clone();
+        ItemMeta outputMeta = output.getItemMeta();
+        if (outputMeta != null) {
+            outputMeta.displayName(translatedName(output.getType()).color(NamedTextColor.GREEN));
+            outputMeta.lore(List.of(
+                    Component.text("완성 수량: " + output.getAmount() + "개", NamedTextColor.GRAY),
+                    Component.text("왼쪽 조합법의 재료가 필요합니다.", NamedTextColor.GRAY)));
+            output.setItemMeta(outputMeta);
         }
-        inv.setItem(18, button(Material.ARROW, ChatColor.YELLOW + "목록으로", "제작 목록으로 돌아갑니다."));
-        inv.setItem(22, button(Material.CRAFTING_TABLE, ChatColor.GREEN + "제작하기", "인벤토리 재료로 1회 제작"));
-        inv.setItem(26, button(Material.BARRIER, ChatColor.RED + "닫기", "창 닫기"));
+        inv.setItem(25, output);
+
+        if (recipe instanceof ShapedRecipe shaped) {
+            String[] shape = shaped.getShape();
+            Map<Character, Integer> counts = new HashMap<>();
+            for (String row : shape) for (char key : row.toCharArray())
+                if (key != ' ') counts.merge(key, 1, Integer::sum);
+            Map<Character, RecipeChoice> choices = shaped.getChoiceMap();
+            for (int row = 0; row < shape.length && row < 3; row++) {
+                String line = shape[row];
+                for (int col = 0; col < line.length() && col < 3; col++) {
+                    char key = line.charAt(col);
+                    RecipeChoice choice = choices.get(key);
+                    if (key == ' ' || choice == null) continue;
+                    ItemStack icon = representative(choice);
+                    if (icon == null) continue;
+                    ItemMeta meta = icon.getItemMeta();
+                    if (meta != null) {
+                        meta.lore(List.of(Component.text("조합 위치: " + (row + 1) + "행 " + (col + 1) + "열", NamedTextColor.GRAY),
+                                Component.text("총 필요 수량: " + counts.getOrDefault(key, 1) + "개", NamedTextColor.YELLOW)));
+                        icon.setItemMeta(meta);
+                    }
+                    inv.setItem(10 + row * 9 + col, icon);
+                }
+            }
+        } else if (recipe instanceof ShapelessRecipe shapeless) {
+            int[] gridSlots = {10, 11, 12, 19, 20, 21, 28, 29, 30};
+            int index = 0;
+            for (RecipeChoice choice : shapeless.getChoiceList()) {
+                if (index >= gridSlots.length) break;
+                ItemStack icon = representative(choice);
+                if (icon != null) inv.setItem(gridSlots[index++], icon);
+            }
+        }
+
+        boolean craftable = canCraft(player, recipe);
+        inv.setItem(23, button(Material.ARROW, ChatColor.YELLOW + "→", "완성 아이템"));
+        inv.setItem(45, button(Material.ARROW, ChatColor.YELLOW + "목록으로", "제작 목록으로 돌아갑니다."));
+        inv.setItem(49, craftable
+                ? button(Material.CRAFTING_TABLE, ChatColor.GREEN + "제작하기", "재료가 충분합니다. 클릭하여 1회 제작")
+                : button(Material.BARRIER, ChatColor.RED + "재료 부족", "재료가 부족하여 제작할 수 없습니다."));
+        inv.setItem(53, button(Material.BARRIER, ChatColor.RED + "닫기", "창 닫기"));
         player.openInventory(inv);
     }
 
@@ -220,7 +252,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         }
         player.getInventory().setStorageContents(simulated);
         player.sendMessage(ChatColor.GREEN + itemName(output.getType()) + " " + output.getAmount() + "개를 제작했습니다.");
-        openDetails(player, recipe, page);
+        openDetails(player, recipe, page, recipes);
     }
 
     private boolean consume(ItemStack[] items, List<Requirement> reqs) {
@@ -274,12 +306,14 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         ItemStack item = representative(choice);
         return item == null ? "재료" : itemName(item.getType());
     }
+    private Component translatedName(Material material) {
+        return Component.translatable("item.minecraft." + material.getKey().getKey());
+    }
+
     private String itemName(Material material) {
         String n = koreanNames.get(material);
         if (n != null) return n;
-        return Arrays.stream(material.name().toLowerCase(Locale.ROOT).split("_"))
-                .map(s -> s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1))
-                .collect(Collectors.joining(" "));
+        return material.name().toLowerCase(Locale.ROOT).replace('_', ' ');
     }
     private String normalize(String s) {
         return s.toLowerCase(Locale.ROOT).replace(" ", "").replace("_", "").replace("-", "");
@@ -301,7 +335,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
             List<Recipe> shown = holder.recipes == null ? recipes : holder.recipes;
             if (slot >= 0 && slot < PAGE_SIZE) {
                 int index = holder.page * PAGE_SIZE + slot;
-                if (index < shown.size()) openDetails(player, shown.get(index), holder.page);
+                if (index < shown.size()) openDetails(player, shown.get(index), holder.page, shown);
             } else if (slot == 45 && holder.page > 0) openList(player, holder.page - 1, shown);
             else if (slot == 48) {
                 awaitingSearch.add(player.getUniqueId());
@@ -310,9 +344,14 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
             } else if (slot == 50) player.closeInventory();
             else if (slot == 53 && (holder.page + 1) * PAGE_SIZE < shown.size()) openList(player, holder.page + 1, shown);
         } else {
-            if (slot == 18) openList(player, holder.page);
-            else if (slot == 22 && holder.recipe != null) craftOne(player, holder.recipe, holder.page);
-            else if (slot == 26) player.closeInventory();
+            if (slot == 45) openList(player, holder.page, holder.recipes == null ? recipes : holder.recipes);
+            else if (slot == 49 && holder.recipe != null) {
+                if (canCraft(player, holder.recipe)) craftOne(player, holder.recipe, holder.page);
+                else {
+                    player.sendMessage(ChatColor.RED + "재료가 부족하여 제작할 수 없습니다.");
+                    openDetails(player, holder.recipe, holder.page, holder.recipes == null ? recipes : holder.recipes);
+                }
+            } else if (slot == 53) player.closeInventory();
         }
     }
 
