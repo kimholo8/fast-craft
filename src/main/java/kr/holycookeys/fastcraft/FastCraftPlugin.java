@@ -36,7 +36,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         PluginCommand command = Objects.requireNonNull(getCommand("제작"), "plugin.yml에 제작 명령어가 없습니다.");
         command.setExecutor(this::execute);
         command.setTabCompleter(this);
-        getLogger().info("FastCraft 1.1.1 활성화: 제작법 " + recipes.size() + "개");
+        getLogger().info("FastCraft 1.1.2 활성화: 제작법 " + recipes.size() + "개");
     }
 
     private void loadNames() {
@@ -151,10 +151,6 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         inv.setItem(50, button(Material.BARRIER, ChatColor.RED + "창 종료", "제작 창을 닫습니다."));
         inv.setItem(53, button(Material.ARROW, ChatColor.YELLOW + "다음 페이지", "다음 목록"));
         player.openInventory(inv);
-    }
-
-    private void openDetails(Player player, Recipe recipe, int page) {
-        openDetails(player, recipe, page, returnRecipes);
     }
 
     private void openDetails(Player player, Recipe recipe, int page, List<Recipe> returnRecipes) {
