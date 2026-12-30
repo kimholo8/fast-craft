@@ -154,7 +154,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
     }
 
     private void openDetails(Player player, Recipe recipe, int page) {
-        openDetails(player, recipe, page, recipes);
+        openDetails(player, recipe, page, returnRecipes);
     }
 
     private void openDetails(Player player, Recipe recipe, int page, List<Recipe> returnRecipes) {
@@ -190,6 +190,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
                     if (icon == null) continue;
                     ItemMeta meta = icon.getItemMeta();
                     if (meta != null) {
+                        meta.displayName(translatedName(icon.getType()));
                         meta.lore(List.of(Component.text("조합 위치: " + (row + 1) + "행 " + (col + 1) + "열", NamedTextColor.GRAY),
                                 Component.text("총 필요 수량: " + counts.getOrDefault(key, 1) + "개", NamedTextColor.YELLOW)));
                         icon.setItemMeta(meta);
@@ -203,7 +204,14 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
             for (RecipeChoice choice : shapeless.getChoiceList()) {
                 if (index >= gridSlots.length) break;
                 ItemStack icon = representative(choice);
-                if (icon != null) inv.setItem(gridSlots[index++], icon);
+                if (icon != null) {
+                    ItemMeta meta = icon.getItemMeta();
+                    if (meta != null) {
+                        meta.displayName(translatedName(icon.getType()));
+                        icon.setItemMeta(meta);
+                    }
+                    inv.setItem(gridSlots[index++], icon);
+                }
             }
         }
 
@@ -238,7 +246,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         return consume(simulated, requirements(recipe));
     }
 
-    private void craftOne(Player player, Recipe recipe, int page) {
+    private void craftOne(Player player, Recipe recipe, int page, List<Recipe> returnRecipes) {
         List<Requirement> reqs = requirements(recipe);
         ItemStack[] simulated = cloneItems(player.getInventory().getStorageContents());
         if (!consume(simulated, reqs)) {
@@ -307,7 +315,9 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         return item == null ? "재료" : itemName(item.getType());
     }
     private Component translatedName(Material material) {
-        return Component.translatable("item.minecraft." + material.getKey().getKey());
+        String korean = koreanNames.get(material);
+        return korean != null ? Component.text(korean)
+                : Component.translatable("item.minecraft." + material.getKey().getKey());
     }
 
     private String itemName(Material material) {
@@ -346,7 +356,7 @@ public final class FastCraftPlugin extends JavaPlugin implements Listener, TabCo
         } else {
             if (slot == 45) openList(player, holder.page, holder.recipes == null ? recipes : holder.recipes);
             else if (slot == 49 && holder.recipe != null) {
-                if (canCraft(player, holder.recipe)) craftOne(player, holder.recipe, holder.page);
+                if (canCraft(player, holder.recipe)) craftOne(player, holder.recipe, holder.page, holder.recipes == null ? recipes : holder.recipes);
                 else {
                     player.sendMessage(ChatColor.RED + "재료가 부족하여 제작할 수 없습니다.");
                     openDetails(player, holder.recipe, holder.page, holder.recipes == null ? recipes : holder.recipes);
