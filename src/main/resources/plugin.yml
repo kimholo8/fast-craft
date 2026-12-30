@@ -1,5 +1,5 @@
 name: FastCraft
-version: 1.1.1
+version: 1.1.2
 main: kr.holycookeys.fastcraft.FastCraftPlugin
 api-version: '26.1'
 description: 제작 가능한 아이템 목록과 재료 안내, 빠른 제작 기능
